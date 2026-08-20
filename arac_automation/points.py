@@ -1,0 +1,109 @@
+"""Task 1: bulk creation of measurement/control points."""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import data_sources
+
+logger = logging.getLogger("arac_automation")
+
+
+@dataclass
+class Point:
+    point_id: str
+    name: str
+    type: str
+    nominal_value: float
+    unit: str | None = None
+    coordinates: dict[str, Any] | None = None
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+class PointValidationError(Exception):
+    """Raised for a single record that fails validation (caller decides whether to skip or abort)."""
+
+
+class PointManager:
+    """Creates Point objects in bulk from a configured data source."""
+
+    def __init__(self, config: dict[str, Any]):
+        self.config = config
+        self.points_cfg = config.get("points", {})
+        self.id_field = self.points_cfg.get("id_column", "point_id")
+        self.required_fields = self.points_cfg.get(
+            "required_fields", ["point_id", "name", "type", "nominal_value"]
+        )
+
+    def _build_point(self, record: dict[str, Any]) -> Point:
+        missing = [f for f in self.required_fields if not str(record.get(f, "")).strip()]
+        if missing:
+            raise PointValidationError(
+                f"record missing required field(s) {missing}: {record}"
+            )
+
+        try:
+            nominal_value = float(record["nominal_value"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise PointValidationError(
+                f"invalid nominal_value in record {record}: {exc}"
+            ) from exc
+
+        coordinates = None
+        x, y, z = record.get("x"), record.get("y"), record.get("z")
+        if x is not None or y is not None:
+            coordinates = {"x": x, "y": y, "z": z}
+
+        known_fields = {
+            self.id_field, "name", "type", "nominal_value", "unit", "x", "y", "z"
+        }
+        extra = {k: v for k, v in record.items() if k not in known_fields}
+
+        return Point(
+            point_id=str(record[self.id_field]).strip(),
+            name=str(record.get("name", "")).strip(),
+            type=str(record.get("type", "")).strip(),
+            nominal_value=nominal_value,
+            unit=record.get("unit"),
+            coordinates=coordinates,
+            extra=extra,
+        )
+
+    def create_points(self) -> list[Point]:
+        """Load raw records and turn each into a validated, de-duplicated Point."""
+        records = data_sources.load_records(self.config)
+
+        points: dict[str, Point] = {}
+        errors = 0
+        for record in records:
+            try:
+                point = self._build_point(record)
+            except PointValidationError as exc:
+                errors += 1
+                logger.warning("Skipping invalid point record: %s", exc)
+                continue
+
+            if point.point_id in points:
+                logger.warning(
+                    "Duplicate point_id '%s' encountered; keeping the last occurrence",
+                    point.point_id,
+                )
+            points[point.point_id] = point
+
+        logger.info(
+            "Point creation complete: %d created, %d skipped (validation errors)",
+            len(points), errors,
+        )
+        return list(points.values())
+
+    @staticmethod
+    def export(points: list[Point], path: str | Path) -> None:
+        out_path = Path(path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", encoding="utf-8") as fh:
+            json.dump([asdict(p) for p in points], fh, ensure_ascii=False, indent=2)
+        logger.info("Exported %d point(s) to %s", len(points), out_path)
