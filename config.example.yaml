@@ -1,0 +1,76 @@
+# Example configuration for arac_automation.
+# Copy to config.yaml (or any path) and adjust to your environment.
+# Values written as ${ENV:VAR_NAME} are read from the environment at load time
+# so secrets never need to live in this file.
+
+data_source:
+  # One of: csv | excel | database | api
+  type: csv
+  path: "arac_automation/sample_data/points_sample.csv"
+  # --- excel ---
+  # type: excel
+  # path: "points.xlsx"
+  # sheet: "Points"
+  # --- database (requires sqlalchemy) ---
+  # type: database
+  # dsn: "${ENV:ARAC_DB_DSN}"          # e.g. postgresql://user:pass@host:5432/db
+  # query: "SELECT * FROM control_points"
+  # --- api ---
+  # type: api
+  # url: "https://arac.example.com/api/v1/points"
+  # auth_token: "${ENV:ARAC_API_TOKEN}"
+  # records_key: "data"                # set if the JSON payload wraps the list
+
+points:
+  id_column: "point_id"
+  nominal_value_column: "nominal_value"
+  required_fields: ["point_id", "name", "type", "nominal_value"]
+  # Duplicate ids: error (default, abort import) | skip (keep first) | keep_last
+  on_duplicate: error
+
+limits:
+  round_decimals: 2
+  # Rules are evaluated top to bottom; the first match wins.
+  # Each rule either sets a tolerance_percent (limit = nominal +/- X%)
+  # or fixed low_limit/high_limit values.
+  rules:
+    - name: "temperature"
+      match: { type: "temperature" }
+      tolerance_percent: 5
+    - name: "pressure"
+      match: { type: "pressure" }
+      tolerance_percent: 15
+    - name: "flow"
+      match: { type: "flow" }
+      tolerance_percent: 8
+    - name: "default"
+      match: {}
+      tolerance_percent: 10
+
+alerts:
+  # Minimum absolute deviation beyond the limit (as % of the limit span) for
+  # each severity tier; the highest tier whose threshold is met wins.
+  severity_thresholds:
+    critical: 20
+    major: 10
+    minor: 0
+  output:
+    report_csv: "reports/alerts_report.csv"
+    dashboard_json: "reports/dashboard_alerts.json"
+    email:
+      enabled: false
+      smtp_host: "smtp.example.com"
+      smtp_port: 587
+      # starttls (default, typically port 587) | ssl (typically 465) | none
+      encryption: starttls
+      # Set to false for unauthenticated SMTP (internal relay). Default: true.
+      auth: true
+      username: "${ENV:ARAC_SMTP_USERNAME}"
+      password: "${ENV:ARAC_SMTP_PASSWORD}"
+      from_addr: "arac-automation@example.com"
+      to_addrs: ["supervisor@example.com"]
+      min_severity: "major"   # send email for this severity and worse
+
+logging:
+  level: "INFO"
+  file: "logs/arac_automation.log"

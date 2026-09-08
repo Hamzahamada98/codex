@@ -1,0 +1,6 @@
+point_id,name,type,nominal_value,unit,x,y,z
+PT-001,Temperature Reactor 1,temperature,85.0,C,10.5,20.1,0
+PT-002,Pressure Line A,pressure,4.2,bar,12.0,20.1,0
+PT-003,Flow Inlet B,flow,120.0,m3/h,15.2,22.0,0
+PT-004,Temperature Reactor 2,temperature,90.0,C,10.5,25.1,0
+PT-005,Level Tank 3,level,60.0,%,18.0,30.0,0
