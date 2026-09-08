@@ -107,6 +107,7 @@ def _load_api(source_cfg: dict[str, Any]) -> list[dict[str, Any]]:
     )
     response.raise_for_status()
     payload = response.json()
+    # Single-page GET only; pagination is not implemented (see ARAC_AUTOMATION.md).
 
     records_key = source_cfg.get("records_key")
     if records_key:

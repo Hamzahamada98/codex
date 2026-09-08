@@ -20,12 +20,21 @@ config YAML (`config.example.yaml`), avec logs (console + fichier rotatif) et
 gestion d'erreurs (les enregistrements invalides sont journalisés et ignorés
 plutôt que de faire échouer tout le run).
 
+Les **identifiants de points en double** dans une source sont en revanche
+traités comme une erreur de qualité de données : par défaut
+(`points.on_duplicate: error`) l'import s'arrête. Pour un import plus
+tolérant, `skip` conserve la première occurrence et ignore les suivantes,
+`keep_last` remplace par la dernière. Le mapping de colonnes
+(`id_column`, `nominal_value_column`, `required_fields`) doit désigner les
+noms réellement présents dans la source ; les noms d'exemple `point_id` /
+`nominal_value` dans `required_fields` sont réécrits automatiquement si vous
+changez seulement les colonnes mappées.
+
 ## Essayer immédiatement (données d'exemple, dépendances stdlib uniquement)
 
 ```bash
 pip install -r requirements-arac-automation.txt
-python -m arac_automation.cli run-all \
-    --config config.example.yaml \
+python -m arac_automation.cli --config config.example.yaml run-all \
     --values arac_automation/sample_data/values_sample.csv
 ```
 
@@ -36,6 +45,10 @@ leurs limites selon les règles de l'exemple, comparer aux valeurs de
 
 Commandes individuelles disponibles : `create-points`, `adjust-limits`,
 `process-alerts` (voir `python -m arac_automation.cli --help`).
+
+```bash
+pytest tests/test_arac_automation.py
+```
 
 ## Questions ouvertes à répondre pour finaliser l'intégration
 
@@ -58,6 +71,8 @@ trancher pour le coller exactement à votre système ARAC :
   `data_sources.py` prévoit déjà les 4 cas (CSV/Excel/DB/API) mais
   l'authentification et le format des payloads réels sont à préciser.
 - Si API : méthode d'authentification (token bearer, clé API, OAuth) ?
+  Le chargeur GET actuel lit **une seule page** ; la pagination n'est pas
+  implémentée (à ajouter si l'API ARAC page les résultats).
 - Si base de données : moteur (PostgreSQL, SQL Server, Oracle...) et
   droits d'écriture disponibles pour créer/modifier des points et limites ?
 - Existe-t-il déjà un mécanisme ARAC natif de import/export en masse à
@@ -66,10 +81,15 @@ trancher pour le coller exactement à votre système ARAC :
 ### 3. Format de sortie souhaité
 - Pour les alertes : un simple fichier CSV/log suffit-il, ou faut-il une
   intégration email (SMTP interne — hôte/port/compte à fournir) ?
+  Si l'email est activé, `encryption` vaut `starttls` (défaut), `ssl` ou
+  `none` ; les identifiants manquants (`${ENV:...}` non définis) font
+  échouer le run immédiatement plutôt qu'au moment de l'envoi.
 - Existe-t-il un dashboard existant (Grafana, PowerBI, interface ARAC
   native) ? Le module écrit aujourd'hui un JSON générique
   (`reports/dashboard_alerts.json`) qu'il faudra adapter au format attendu
   par cet outil, ou remplacer par un appel API si le dashboard en expose un.
+  Un run sans alerte **vide** ce fichier (et le CSV de rapport) pour ne
+  pas laisser un état périmé.
 - Faut-il archiver l'historique des alertes (base de données, fichier daté),
   ou seulement l'état courant ?
 

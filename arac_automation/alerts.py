@@ -16,6 +16,11 @@ from .limits import PointLimits
 logger = logging.getLogger("arac_automation")
 
 _SEVERITY_ORDER = ["critical", "major", "minor"]
+_VALID_ENCRYPTION = ("starttls", "ssl", "none")
+
+
+class EmailConfigError(Exception):
+    """Raised when email is enabled but SMTP settings or credentials are incomplete."""
 
 
 @dataclass
@@ -38,6 +43,47 @@ class AlertProcessor:
             "severity_thresholds", {"critical": 20, "major": 10, "minor": 0}
         )
         self.output_cfg = self.alerts_cfg.get("output", {})
+        self._validate_email_config()
+
+    def _email_cfg(self) -> dict[str, Any]:
+        return self.output_cfg.get("email", {}) or {}
+
+    def _validate_email_config(self) -> None:
+        """Fail early when email is on but required SMTP fields/credentials are missing."""
+        email_cfg = self._email_cfg()
+        if not email_cfg.get("enabled"):
+            return
+
+        missing: list[str] = []
+        if not email_cfg.get("smtp_host"):
+            missing.append("smtp_host")
+        if not email_cfg.get("from_addr"):
+            missing.append("from_addr")
+        to_addrs = email_cfg.get("to_addrs") or []
+        if not to_addrs:
+            missing.append("to_addrs")
+
+        auth_required = email_cfg.get("auth", True)
+        if auth_required:
+            if not email_cfg.get("username"):
+                missing.append("username")
+            if not email_cfg.get("password"):
+                missing.append("password")
+
+        encryption = str(email_cfg.get("encryption", "starttls")).lower()
+        if encryption not in _VALID_ENCRYPTION:
+            raise EmailConfigError(
+                f"alerts.output.email.encryption must be one of {_VALID_ENCRYPTION}, "
+                f"got {encryption!r}"
+            )
+
+        if missing:
+            raise EmailConfigError(
+                "alerts.output.email.enabled is true but required field(s) are "
+                f"missing or unresolved: {missing}. Set the matching environment "
+                "variables (or config values), set email.auth to false for "
+                "unauthenticated SMTP, or disable email."
+            )
 
     def _classify_severity(self, deviation_percent: float) -> str:
         for severity in _SEVERITY_ORDER:
@@ -89,7 +135,7 @@ class AlertProcessor:
 
     def generate_report(self, alerts: list[Alert]) -> Path | None:
         report_path = self.output_cfg.get("report_csv")
-        if not report_path or not alerts:
+        if not report_path:
             return None
         out_path = Path(report_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,7 +148,7 @@ class AlertProcessor:
             writer.writeheader()
             for alert in alerts:
                 writer.writerow(asdict(alert))
-        logger.info("Alert report written to %s", out_path)
+        logger.info("Alert report written to %s (%d alert(s))", out_path, len(alerts))
         return out_path
 
     def _write_dashboard_feed(self, alerts: list[Alert]) -> None:
@@ -115,8 +161,19 @@ class AlertProcessor:
             json.dump([asdict(a) for a in alerts], fh, ensure_ascii=False, indent=2)
         logger.info("Dashboard feed updated: %s (%d alert(s))", out_path, len(alerts))
 
+    def _open_smtp(self, email_cfg: dict[str, Any]):
+        """Return an SMTP connection using ssl, STARTTLS, or plain TCP."""
+        encryption = str(email_cfg.get("encryption", "starttls")).lower()
+        host = email_cfg["smtp_host"]
+        default_port = 465 if encryption == "ssl" else 587
+        port = email_cfg.get("smtp_port", default_port)
+
+        if encryption == "ssl":
+            return smtplib.SMTP_SSL(host, port)
+        return smtplib.SMTP(host, port)
+
     def _send_email(self, alerts: list[Alert]) -> None:
-        email_cfg = self.output_cfg.get("email", {})
+        email_cfg = self._email_cfg()
         if not email_cfg.get("enabled"):
             return
 
@@ -140,9 +197,11 @@ class AlertProcessor:
         message["To"] = ", ".join(email_cfg["to_addrs"])
         message.set_content("\n".join(body_lines))
 
+        encryption = str(email_cfg.get("encryption", "starttls")).lower()
         try:
-            with smtplib.SMTP(email_cfg["smtp_host"], email_cfg.get("smtp_port", 587)) as server:
-                server.starttls()
+            with self._open_smtp(email_cfg) as server:
+                if encryption == "starttls":
+                    server.starttls()
                 username = email_cfg.get("username")
                 password = email_cfg.get("password")
                 if username and password:
@@ -153,18 +212,21 @@ class AlertProcessor:
             logger.error("Failed to send alert email: %s", exc)
 
     def notify(self, alerts: list[Alert]) -> None:
-        if not alerts:
-            logger.info("No alerts to notify.")
-            return
-        for alert in alerts:
-            log_fn = logger.error if alert.severity == "critical" else logger.warning
-            log_fn(
-                "ALERT [%s] point=%s value=%s limits=[%s, %s] deviation=%s%%",
-                alert.severity, alert.point_id, alert.value,
-                alert.low_limit, alert.high_limit, alert.deviation_percent,
-            )
+        # Always refresh the dashboard feed, including an all-clear (empty list),
+        # so a previous run cannot leave stale alerts on the dashboard.
+        if alerts:
+            for alert in alerts:
+                log_fn = logger.error if alert.severity == "critical" else logger.warning
+                log_fn(
+                    "ALERT [%s] point=%s value=%s limits=[%s, %s] deviation=%s%%",
+                    alert.severity, alert.point_id, alert.value,
+                    alert.low_limit, alert.high_limit, alert.deviation_percent,
+                )
+        else:
+            logger.info("No alerts to notify; writing cleared dashboard feed.")
         self._write_dashboard_feed(alerts)
-        self._send_email(alerts)
+        if alerts:
+            self._send_email(alerts)
 
     def process(
         self,

@@ -1,10 +1,10 @@
 """Command-line entry point orchestrating the three ARAC automation tasks.
 
 Usage:
-    python -m arac_automation.cli create-points   --config config.example.yaml
-    python -m arac_automation.cli adjust-limits    --config config.example.yaml
-    python -m arac_automation.cli process-alerts   --config config.example.yaml --values values.csv
-    python -m arac_automation.cli run-all          --config config.example.yaml --values values.csv
+    python -m arac_automation.cli --config config.example.yaml create-points
+    python -m arac_automation.cli --config config.example.yaml adjust-limits
+    python -m arac_automation.cli --config config.example.yaml process-alerts --values values.csv
+    python -m arac_automation.cli --config config.example.yaml run-all --values values.csv
 """
 
 from __future__ import annotations

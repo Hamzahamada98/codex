@@ -1,6 +1,9 @@
 # Core (always required)
 PyYAML>=6.0
 
+# Tests
+pytest>=7.0
+
 # Optional, only needed if you use the matching data_source.type:
 # openpyxl>=3.1      # type: excel
 # sqlalchemy>=2.0     # type: database (plus the relevant DB driver, e.g. psycopg2)

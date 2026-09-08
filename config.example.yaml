@@ -23,7 +23,10 @@ data_source:
 
 points:
   id_column: "point_id"
+  nominal_value_column: "nominal_value"
   required_fields: ["point_id", "name", "type", "nominal_value"]
+  # Duplicate ids: error (default, abort import) | skip (keep first) | keep_last
+  on_duplicate: error
 
 limits:
   round_decimals: 2
@@ -58,6 +61,10 @@ alerts:
       enabled: false
       smtp_host: "smtp.example.com"
       smtp_port: 587
+      # starttls (default, typically port 587) | ssl (typically 465) | none
+      encryption: starttls
+      # Set to false for unauthenticated SMTP (internal relay). Default: true.
+      auth: true
       username: "${ENV:ARAC_SMTP_USERNAME}"
       password: "${ENV:ARAC_SMTP_PASSWORD}"
       from_addr: "arac-automation@example.com"
